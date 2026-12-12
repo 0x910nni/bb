@@ -245,12 +245,12 @@ describe("custom agents that report usage", () => {
     return agent;
   };
 
-  it("exposes quota collection for the detected Antigravity CLI and custom wrappers", () => {
+  it("exposes maintenance for the detected Antigravity CLI and quotas for custom wrappers", () => {
     const known = KNOWN_ACP_AGENTS.find(
       (agent) => agent.id === "acp-antigravity",
     )!;
     expect(acpProviderDeclaration(known)).toMatchObject({
-      maintenance: { usage: true, installation: false },
+      maintenance: { usage: true, installation: true },
       experimental_visibility: "installed",
       experimental_bridgeOptions: {
         acpDialect: "antigravity",
@@ -269,7 +269,7 @@ describe("custom agents that report usage", () => {
       known,
     );
     expect(acpProviderDeclaration(custom)).toMatchObject({
-      maintenance: { usage: true },
+      maintenance: { usage: true, installation: false },
       experimental_bridgeOptions: {
         acpDialect: "antigravity",
         acpLaunchSpec: { command: "/custom/agy" },

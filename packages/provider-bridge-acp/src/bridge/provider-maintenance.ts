@@ -31,17 +31,22 @@ export interface AcpMaintenanceContext {
   env: NodeJS.ProcessEnv;
 }
 
+export interface AcpUpdateContext extends AcpMaintenanceContext {
+  executable: string;
+  currentVersion: string;
+}
+
 export interface AcpMaintenanceDialect {
   loginCommand: string;
-  installer(): ProviderInstallationCommand;
-  checkForUpdate?(
-    context: AcpMaintenanceContext,
-  ): Promise<{ latestVersion: string; updateAvailable: boolean } | null>;
-  updater?(executable: string): ProviderInstallationCommand;
-  readAccount(
+  installer?(): ProviderInstallationCommand;
+  checkForUpdate?(context: AcpUpdateContext): Promise<{
+    latestVersion: string;
+    command: ProviderInstallationCommand | null;
+  } | null>;
+  readAccount?(
     context: AcpMaintenanceContext,
   ): Promise<{ email: string | null } | null>;
-  readUsage(context: AcpMaintenanceContext): Promise<ProviderUsageResult>;
+  readUsage?(context: AcpMaintenanceContext): Promise<ProviderUsageResult>;
 }
 
 function healthResult(args: {
@@ -51,7 +56,6 @@ function healthResult(args: {
   installedVersion?: string | null;
   statusMessage?: string | null;
 }): ProviderHealthResult {
-  const maintained = args.maintenance !== undefined;
   return {
     supported: true,
     health: {
@@ -61,8 +65,10 @@ function healthResult(args: {
       planLabel: null,
       installedVersion: args.installedVersion ?? null,
       minimumSupportedVersion: null,
-      canInstall: maintained,
-      canUpdate: maintained && args.status !== "not_installed",
+      canInstall: args.maintenance?.installer !== undefined,
+      canUpdate:
+        args.maintenance?.checkForUpdate !== undefined &&
+        args.status !== "not_installed",
       loginCommand: args.maintenance?.loginCommand ?? null,
     },
   };
@@ -85,7 +91,7 @@ export async function getAcpProviderHealth(args: {
     return healthResult({ maintenance, status: "not_installed" });
   }
   const version = await readCliVersion(args.command, args.env);
-  if (maintenance === undefined) {
+  if (maintenance?.readAccount === undefined) {
     return healthResult({
       maintenance,
       status: "ready",
@@ -113,114 +119,88 @@ export async function getAcpProviderHealth(args: {
   }
 }
 
-export async function getAcpProviderInstallationStatus(args: {
+interface AcpInstallationTarget {
   maintenance: AcpMaintenanceDialect | undefined;
   command: string | null;
   env: NodeJS.ProcessEnv;
-}): Promise<ProviderInstallationStatus> {
-  const executableName = args.command ?? "";
-  const resolvedExecutable =
+}
+
+async function inspectAcpProviderInstallation(
+  args: AcpInstallationTarget,
+): Promise<{
+  status: ProviderInstallationStatus;
+  command: ProviderInstallationCommand | null;
+}> {
+  const executable =
     args.command === null
       ? null
       : await resolveExecutablePath(args.command, args.env);
-  const installed = resolvedExecutable !== null;
+  const installed = executable !== null;
   const currentVersion =
-    installed && args.command !== null
-      ? await readCliVersion(args.command, args.env)
-      : null;
-  const maintenance = args.maintenance;
+    executable === null ? null : await readCliVersion(executable, args.env);
   const update =
-    maintenance?.checkForUpdate !== undefined &&
-    maintenance.updater !== undefined &&
-    installed &&
-    args.command !== null
-      ? await maintenance
-          .checkForUpdate({ command: args.command, env: args.env })
+    executable !== null && currentVersion !== null && args.command !== null
+      ? await args.maintenance
+          ?.checkForUpdate?.({
+            command: args.command,
+            executable,
+            currentVersion,
+            env: args.env,
+          })
           .catch(() => null)
       : null;
-  const needsUpdate = update?.updateAvailable === true;
-  const installAction =
-    maintenance === undefined
-      ? null
-      : !installed
-        ? {
-            kind: "install" as const,
-            label: "Install" as const,
-            command: maintenance.installer().displayCommand,
-          }
-        : needsUpdate &&
-            maintenance.updater !== undefined &&
-            resolvedExecutable !== null
-          ? {
-              kind: "update" as const,
-              label: "Update" as const,
-              command: maintenance.updater(resolvedExecutable).displayCommand,
-            }
-          : null;
+  const command = installed ? update?.command : args.maintenance?.installer?.();
+  const needsUpdate = installed && command != null;
   return {
-    executableName,
-    executablePath: resolvedExecutable,
-    installed,
-    installSource: installed ? "external" : "notInstalled",
-    currentVersion,
-    latestVersion: update?.latestVersion ?? null,
-    minimumSupportedVersion: null,
-    npmPackageName: null,
-    npmGlobalPackageVersion: null,
-    installAction,
-    needsUpdate,
-    versionUnsupported: false,
-  };
-}
-
-export async function getAcpProviderInstallationRun(args: {
-  maintenance: AcpMaintenanceDialect | undefined;
-  command: string | null;
-  env: NodeJS.ProcessEnv;
-  action: "install" | "update";
-}): Promise<ProviderInstallationRunResult> {
-  const status = await getAcpProviderInstallationStatus(args);
-  return buildAcpProviderInstallationRun(status, args);
-}
-
-function buildAcpProviderInstallationRun(
-  status: ProviderInstallationStatus,
-  args: {
-    maintenance: AcpMaintenanceDialect | undefined;
-    command: string | null;
-    action: "install" | "update";
-  },
-): ProviderInstallationRunResult {
-  const maintenance = args.maintenance;
-  const unavailable = {
-    available: false as const,
-    message: `${args.command ?? "This ACP agent"} ${args.action} is not available on this host.`,
-  };
-  if (status.installAction?.kind !== args.action || maintenance === undefined) {
-    return unavailable;
-  }
-  if (args.action === "install") {
-    return {
-      available: true,
-      command: maintenance.installer(),
-      verification: { kind: "installed" },
-    };
-  }
-  if (
-    maintenance.updater === undefined ||
-    status.executablePath === null ||
-    status.currentVersion === null
-  ) {
-    return unavailable;
-  }
-  return {
-    available: true,
-    command: maintenance.updater(status.executablePath),
-    verification: {
-      kind: "version_changed",
-      previousVersion: status.currentVersion,
+    command: command ?? null,
+    status: {
+      executableName: args.command ?? "",
+      executablePath: executable,
+      installed,
+      installSource: installed ? "external" : "notInstalled",
+      currentVersion,
+      latestVersion: update?.latestVersion ?? null,
+      minimumSupportedVersion: null,
+      npmPackageName: null,
+      npmGlobalPackageVersion: null,
+      installAction:
+        command == null
+          ? null
+          : {
+              kind: installed ? "update" : "install",
+              label: installed ? "Update" : "Install",
+              command: command.displayCommand,
+            },
+      needsUpdate,
+      versionUnsupported: false,
     },
   };
+}
+
+export async function getAcpProviderInstallationStatus(
+  args: AcpInstallationTarget,
+): Promise<ProviderInstallationStatus> {
+  return (await inspectAcpProviderInstallation(args)).status;
+}
+
+export async function getAcpProviderInstallationRun(
+  args: AcpInstallationTarget & { action: "install" | "update" },
+): Promise<ProviderInstallationRunResult> {
+  const { status, command } = await inspectAcpProviderInstallation(args);
+  if (status.installAction?.kind !== args.action || command === null) {
+    return {
+      available: false,
+      message: `${args.command ?? "This ACP agent"} ${args.action} is not available on this host.`,
+    };
+  }
+  const verification =
+    status.currentVersion === null
+      ? { kind: "installed" as const }
+      : {
+          kind: "version_changed" as const,
+          previousVersion: status.currentVersion,
+        };
+  return { available: true, command, verification };
 }
 
 export async function getAcpProviderUsage(args: {
@@ -235,9 +215,7 @@ export async function getAcpProviderUsage(args: {
       ? () => readOpenCodeGoUsage(args.env)
       : args.dialectId === "antigravity"
         ? readAntigravityUsage
-        : maintenance === undefined
-          ? undefined
-          : (context: AcpMaintenanceContext) => maintenance.readUsage(context);
+        : maintenance?.readUsage;
   if (readUsage === undefined) return { supported: false };
   if (
     args.command === null ||
@@ -450,15 +428,19 @@ const grokUpdateCheckSchema = z
   })
   .passthrough();
 
-async function checkGrokForUpdate(
-  context: AcpMaintenanceContext,
-): Promise<{ latestVersion: string; updateAvailable: boolean } | null> {
+async function checkGrokForUpdate(context: AcpUpdateContext) {
   const { json } = await runGrokJson(context, ["update", "--check", "--json"]);
   const parsed = grokUpdateCheckSchema.safeParse(json);
   return parsed.success
     ? {
         latestVersion: parsed.data.latestVersion,
-        updateAvailable: parsed.data.updateAvailable,
+        command: parsed.data.updateAvailable
+          ? {
+              command: context.executable,
+              args: ["update"],
+              displayCommand: "grok update",
+            }
+          : null,
       }
     : null;
 }
@@ -470,16 +452,10 @@ export const GROK_ACP_MAINTENANCE: AcpMaintenanceDialect = {
       powershellUrl: GROK_INSTALL_POWERSHELL_URL,
     }),
   checkForUpdate: checkGrokForUpdate,
-  updater: (executable) => ({
-    command: executable,
-    args: ["update"],
-    displayCommand: "grok update",
-  }),
   readAccount: readGrokAccount,
   readUsage: readGrokUsage,
 };
 
 export const __testing = {
-  buildProviderInstallationRun: buildAcpProviderInstallationRun,
   normalizeGrokUsage,
 };

@@ -10,6 +10,7 @@ import {
   buildAcpNativeReasoningSupport,
   type AcpNativeModelSupport,
 } from "./bridge/model-catalog.js";
+import { checkAntigravityForUpdate } from "./bridge/antigravity-update.js";
 import {
   GROK_ACP_MAINTENANCE,
   type AcpMaintenanceDialect,
@@ -788,6 +789,10 @@ const antigravitySystemPromptAppendSchema = z.object({
 export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   id: "antigravity",
   deferBridgeTools: true,
+  maintenance: {
+    loginCommand: "agy acp --login",
+    checkForUpdate: checkAntigravityForUpdate,
+  },
   systemPromptParams: (instructions, capabilities) =>
     antigravitySystemPromptAppendSchema.safeParse(capabilities.meta).success
       ? { _meta: { antigravity: { systemPrompt: { append: instructions } } } }

@@ -185,12 +185,17 @@ function makeUpdateIssue(args: {
       ? { displayName: "Codex", executableName: "codex" }
       : args.provider === "claude-code"
         ? { displayName: "Claude Code", executableName: "claude" }
-        : { displayName: "Grok Build", executableName: "grok" };
+        : args.provider === "acp-antigravity"
+          ? { displayName: "Antigravity", executableName: "agy" }
+          : { displayName: "Grok Build", executableName: "grok" };
   const { displayName, executableName } = identity;
   const action = {
     kind: "update" as const,
     label: "Update" as const,
-    command: `${executableName} update`,
+    command:
+      args.provider === "acp-antigravity"
+        ? "brew upgrade --cask antigravity-cli"
+        : `${executableName} update`,
   };
   return {
     provider: args.provider,
@@ -199,7 +204,8 @@ function makeUpdateIssue(args: {
       executableName,
       executablePath: `/usr/local/bin/${executableName}`,
       installed: true,
-      installSource: "npmGlobal",
+      installSource:
+        args.provider === "acp-antigravity" ? "external" : "npmGlobal",
       currentVersion: "1.0.0",
       latestVersion: "1.0.1",
       minimumSupportedVersion: null,
@@ -272,6 +278,9 @@ function makeMachine(args: {
             codex: upToDate("codex"),
             "claude-code": upToDate("claude-code"),
             "acp-grok": grokStatus,
+            ...Object.fromEntries(
+              issues.map(({ provider, status }) => [provider, status]),
+            ),
           }
         : null,
     statusPending: args.statusPending ?? false,
@@ -1441,13 +1450,14 @@ The published lede.
     const homelab = makeHost({ id: "host_2", name: "homelab" });
     const laptopIssue = makeUpdateIssue({ provider: "codex" });
     const homelabIssue = makeUpdateIssue({ provider: "claude-code" });
+    const agyIssue = makeUpdateIssue({ provider: "acp-antigravity" });
     useUpdateInventoryMock.mockReturnValue(
       makeInventory({
         machines: [
-          makeMachine({ host: laptop, issues: [laptopIssue] }),
+          makeMachine({ host: laptop, issues: [laptopIssue, agyIssue] }),
           makeMachine({ host: homelab, issues: [homelabIssue] }),
         ],
-        actionableCount: 2,
+        actionableCount: 3,
         hasAttention: true,
       }),
     );
@@ -1457,7 +1467,7 @@ The published lede.
     expect(screen.getByRole("button", { name: "laptop" })).toBeDefined();
     expect(screen.getByRole("button", { name: "homelab" })).toBeDefined();
     const updateAll = screen.getByRole("button", {
-      name: "Update all 2 CLI tools",
+      name: "Update all 3 CLI tools",
     });
     expect(updateAll.textContent).toBe("Update all");
     expect(
@@ -1465,12 +1475,16 @@ The published lede.
     ).toBe("Download");
 
     fireEvent.click(updateAll);
-    expect(startInstallMock).toHaveBeenCalledTimes(2);
+    expect(startInstallMock).toHaveBeenCalledTimes(3);
     expect(startInstallMock).toHaveBeenNthCalledWith(1, {
       hostId: "host_1",
       issue: laptopIssue,
     });
     expect(startInstallMock).toHaveBeenNthCalledWith(2, {
+      hostId: "host_1",
+      issue: agyIssue,
+    });
+    expect(startInstallMock).toHaveBeenNthCalledWith(3, {
       hostId: "host_2",
       issue: homelabIssue,
     });

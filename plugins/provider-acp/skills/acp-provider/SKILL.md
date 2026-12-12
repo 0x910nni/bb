@@ -251,6 +251,15 @@ environment. A custom OpenCode wrapper must declare
 Missing credentials, rejected keys, and collection errors remain unavailable
 states rather than zero usage. Never print API keys when diagnosing setup.
 
+## Antigravity CLI updates
+
+The detected Antigravity CLI appears under Settings → Updates → Provider CLIs
+and in `bb updates status`. On macOS, if the active `agy` executable belongs
+to Homebrew's `antigravity-cli` cask, BB checks Homebrew and offers any newer,
+unpinned CLI version through Update, Update all, and `bb updates apply`.
+For other installation methods, BB reports the installed version and the
+installer for that distribution remains responsible for updates.
+
 ## Antigravity usage
 
 Install Google's Antigravity CLI (`agy`) 1.5.22 or later on the thread's host
